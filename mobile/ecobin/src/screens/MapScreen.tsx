@@ -348,7 +348,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({ onNavigateToSensorSetup, o
                                         'success'
                                     );
                                 } else {
-                                    showAlert('Não foi possível enviar a notificação', 'error');
+                                    showAlert(result.message || 'Não foi possível enviar a notificação', 'error');
                                 }
                             } catch (error) {
                                 console.error('Erro ao enviar notificação:', error);
