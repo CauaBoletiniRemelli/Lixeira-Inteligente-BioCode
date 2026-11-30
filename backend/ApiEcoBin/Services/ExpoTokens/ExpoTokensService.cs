@@ -204,7 +204,7 @@ namespace ApiEcoBin.Services.ExpoTokens
         }
 
         // Grava uma notificação por usuário (não por aparelho) e manda cada Player ID uma única vez ao OneSignal
-        private async Task<List<NotificacoesModel>> RegistrarEEnviarAsync(
+        private async Task<(List<NotificacoesModel> Notificacoes, string? Erro)> RegistrarEEnviarAsync(
             List<ExpoTokensModel> tokens, string titulo, string mensagem, string? dadosRegistro, string? dadosPush)
         {
             var notificacoes = tokens
@@ -228,17 +228,16 @@ namespace ApiEcoBin.Services.ExpoTokens
                 .Where(t => !string.IsNullOrWhiteSpace(t))
                 .Distinct()
                 .ToList();
-            var sucesso = await EnviarNotificacaoOneSignalAsync(playerIds!, titulo, mensagem, dadosPush);
+            var erro = await EnviarNotificacaoOneSignalAsync(playerIds!, titulo, mensagem, dadosPush);
 
             notificacoes.ForEach(n =>
             {
-                n.Enviada = sucesso;
-                if (!sucesso)
-                    n.Erro = "Erro ao enviar via OneSignal";
+                n.Enviada = erro == null;
+                n.Erro = erro;
             });
             await _context.SaveChangesAsync();
 
-            return notificacoes;
+            return (notificacoes, erro);
         }
 
         public async Task<ResponseModel<List<NotificacoesModel>>> EnviarNotificacaoParaTodosAsync(NotificacaoCreateDTO dto)
@@ -259,11 +258,11 @@ namespace ApiEcoBin.Services.ExpoTokens
                     return response;
                 }
 
-                var notificacoes = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados);
+                var (notificacoes, erroEnvio) = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados);
 
                 response.Dados = notificacoes;
-                response.Status = true;
-                response.Mensagem = $"{notificacoes.Count} notificação(ões) processada(s)!";
+                response.Status = erroEnvio == null;
+                response.Mensagem = MensagemEnvio($"{notificacoes.Count} notificação(ões) enviada(s)!", erroEnvio);
             }
             catch (Exception ex)
             {
@@ -303,11 +302,11 @@ namespace ApiEcoBin.Services.ExpoTokens
                     return response;
                 }
 
-                var notificacoes = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados);
+                var (notificacoes, erroEnvio) = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados);
 
                 response.Dados = notificacoes;
-                response.Status = true;
-                response.Mensagem = $"{notificacoes.Count} notificação(ões) processada(s)!";
+                response.Status = erroEnvio == null;
+                response.Mensagem = MensagemEnvio($"{notificacoes.Count} notificação(ões) enviada(s)!", erroEnvio);
             }
             catch (Exception ex)
             {
@@ -337,11 +336,11 @@ namespace ApiEcoBin.Services.ExpoTokens
                 }
 
                 // Envia para todos os aparelhos ativos do usuário (antes ia só para o primeiro da lista)
-                var notificacao = (await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados)).Single();
+                var (notificacoes, erroEnvio) = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dto.Dados);
 
-                response.Dados = notificacao;
-                response.Status = true;
-                response.Mensagem = notificacao.Enviada ? "Notificação enviada com sucesso!" : "Notificação salva, mas houve erro no envio.";
+                response.Dados = notificacoes.Single();
+                response.Status = erroEnvio == null;
+                response.Mensagem = MensagemEnvio("Notificação enviada com sucesso!", erroEnvio);
             }
             catch (Exception ex)
             {
@@ -389,11 +388,11 @@ namespace ApiEcoBin.Services.ExpoTokens
                     condominioId
                 });
 
-                var notificacoes = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dadosJson);
+                var (notificacoes, erroEnvio) = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dadosJson);
 
                 response.Dados = notificacoes;
-                response.Status = true;
-                response.Mensagem = $"{notificacoes.Count} notificação(ões) enviada(s) para o condomínio!";
+                response.Status = erroEnvio == null;
+                response.Mensagem = MensagemEnvio($"{notificacoes.Count} notificação(ões) enviada(s) para o condomínio!", erroEnvio);
             }
             catch (Exception ex)
             {
@@ -443,11 +442,11 @@ namespace ApiEcoBin.Services.ExpoTokens
                     tipoUsuarioId = (int)dto.TipoUsuario
                 });
 
-                var notificacoes = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dadosJson);
+                var (notificacoes, erroEnvio) = await RegistrarEEnviarAsync(tokens, dto.Titulo!, dto.Mensagem!, dto.Dados, dadosJson);
 
                 response.Dados = notificacoes;
-                response.Status = true;
-                response.Mensagem = $"{notificacoes.Count} notificação(ões) enviada(s) para usuários do tipo '{dto.TipoUsuario}' do condomínio!";
+                response.Status = erroEnvio == null;
+                response.Mensagem = MensagemEnvio($"{notificacoes.Count} notificação(ões) enviada(s) para usuários do tipo '{dto.TipoUsuario}' do condomínio!", erroEnvio);
             }
             catch (Exception ex)
             {
@@ -582,7 +581,12 @@ namespace ApiEcoBin.Services.ExpoTokens
             return response;
         }
 
-        private async Task<bool> EnviarNotificacaoOneSignalAsync(List<string> playerIds, string titulo, string corpo, string? dadosExtras = null)
+        // A notificação fica salva no histórico do app mesmo quando o push falha
+        private static string MensagemEnvio(string sucesso, string? erroEnvio) =>
+            erroEnvio == null ? sucesso : $"Notificação salva no app, mas o push não foi entregue: {erroEnvio}";
+
+        // Retorna null quando o OneSignal aceitou o envio, ou o motivo da falha
+        private async Task<string?> EnviarNotificacaoOneSignalAsync(List<string> playerIds, string titulo, string corpo, string? dadosExtras = null)
         {
             try
             {
@@ -602,7 +606,7 @@ namespace ApiEcoBin.Services.ExpoTokens
                 var payload = new
                 {
                     app_id = _oneSignalAppId,
-                    include_player_ids = playerIds,
+                    include_subscription_ids = playerIds,
                     headings = new { en = titulo },
                     contents = new { en = corpo },
                     data = dadosExtrasParsed ?? new { }
@@ -610,22 +614,27 @@ namespace ApiEcoBin.Services.ExpoTokens
 
                 string json = JsonSerializer.Serialize(payload);
 
+                // Chaves novas (os_v2_...) usam o esquema "Key"; as antigas usavam "Basic"
+                var esquema = _oneSignalApiKey.StartsWith("os_v2_") ? "Key" : "Basic";
+
                 using var httpClient = new HttpClient();
-                using var request = new HttpRequestMessage(HttpMethod.Post, "https://onesignal.com/api/v1/notifications");
-                request.Headers.Add("Authorization", $"Basic {_oneSignalApiKey}");
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.onesignal.com/notifications");
+                request.Headers.TryAddWithoutValidation("Authorization", $"{esquema} {_oneSignalApiKey}");
                 request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
                 using var response = await httpClient.SendAsync(request);
-                _logger.LogInformation($"OneSignal Status Code: {response.StatusCode}");
-
                 string result = await response.Content.ReadAsStringAsync();
-                _logger.LogInformation($"Resposta OneSignal: {result}");
+                _logger.LogInformation("OneSignal {StatusCode}: {Resposta}", (int)response.StatusCode, result);
 
-                if (response.StatusCode != HttpStatusCode.OK)
-                    return false;
+                if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
+                    return "chave de API do OneSignal inválida ou revogada (verifique OneSignal:ApiKey no servidor)";
+
+                using var doc = JsonDocument.Parse(result);
+
+                if (!response.IsSuccessStatusCode)
+                    return $"OneSignal respondeu {(int)response.StatusCode}: {DescreverErros(doc.RootElement) ?? result}";
 
                 // O OneSignal responde 200 mesmo quando alguns Player IDs não existem mais (app desinstalado)
-                using var doc = JsonDocument.Parse(result);
                 if (doc.RootElement.TryGetProperty("errors", out var errors)
                     && errors.ValueKind == JsonValueKind.Object
                     && errors.TryGetProperty("invalid_player_ids", out var invalidos))
@@ -642,18 +651,36 @@ namespace ApiEcoBin.Services.ExpoTokens
                 }
 
                 // "id" vazio significa que nenhum aparelho recebeu
-                return doc.RootElement.TryGetProperty("id", out var id) && !string.IsNullOrEmpty(id.GetString());
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogError(ex, "HttpRequestException ao enviar notificação OneSignal");
-                return false;
+                if (doc.RootElement.TryGetProperty("id", out var id) && !string.IsNullOrEmpty(id.GetString()))
+                    return null;
+
+                return DescreverErros(doc.RootElement) ?? "nenhum aparelho inscrito recebeu a notificação";
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Erro ao enviar notificação OneSignal");
-                return false;
+                return $"falha ao contatar o OneSignal: {ex.Message}";
             }
+        }
+
+        // Traduz o campo "errors" do OneSignal (lista de textos ou objeto) para uma mensagem legível
+        private static string? DescreverErros(JsonElement root)
+        {
+            if (!root.TryGetProperty("errors", out var errors))
+                return null;
+
+            if (errors.ValueKind == JsonValueKind.Array)
+            {
+                var textos = errors.EnumerateArray().Select(e => e.ToString()).ToList();
+                if (textos.Any(t => t.Contains("not subscribed", StringComparison.OrdinalIgnoreCase)))
+                    return "os aparelhos desses usuários não estão inscritos (permissão de notificação negada ou app reinstalado)";
+                return string.Join("; ", textos);
+            }
+
+            if (errors.ValueKind == JsonValueKind.Object && errors.TryGetProperty("invalid_player_ids", out _))
+                return "os aparelhos cadastrados não existem mais no OneSignal (app desinstalado); peça para o usuário entrar no app de novo";
+
+            return errors.ToString();
         }
 
         public async Task<ResponseModel<int>> DeletarNotificacoesAntigasAsync(DateTime dataLimite)

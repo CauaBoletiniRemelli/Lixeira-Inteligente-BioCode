@@ -324,7 +324,7 @@ class NotificationService {
     }
   }
 
-  async sendToUserType(request: SendToTypeRequest): Promise<{ success: boolean; count?: number }> {
+  async sendToUserType(request: SendToTypeRequest): Promise<{ success: boolean; count?: number; message?: string }> {
     try {
       const payload = {
         condominioId: request.condominioId,
@@ -342,11 +342,12 @@ class NotificationService {
       return {
         success: response.status,
         count: response.dados?.length,
+        message: response.mensagem,
       };
-    } catch (error:any) {
-      console.error('[NotificationService] Erro ao registrar dispositivo:', error);
-      console.error('[NotificationService] Erro detalhado:', error.response?.data);
-      return { success: false };
+    } catch (error: any) {
+      console.error('[NotificationService] Erro ao enviar por tipo de usuário:', error.response?.data ?? error);
+      // O backend explica o motivo em "mensagem" (sem coletores, sem aparelho cadastrado, push recusado...)
+      return { success: false, message: error.response?.data?.mensagem };
     }
   }
 }
